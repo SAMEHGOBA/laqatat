@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="@color/bg">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="?attr/actionBarSize"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingStart="4dp"
+        android:paddingEnd="16dp">
+
+        <ImageButton
+            android:id="@+id/btnSettingsBack"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="رجوع"
+            android:src="@drawable/ic_back" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="الإعدادات"
+            android:textColor="@color/text_primary"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/rowBarPos"
+        style="@style/SettingsRow">
+        <TextView style="@style/SettingsLabel" android:text="مكان شريط الأزرار في العارض" />
+        <TextView android:id="@+id/valBarPos" style="@style/SettingsValue" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/rowSlideshow"
+        style="@style/SettingsRow">
+        <TextView style="@style/SettingsLabel" android:text="مدة العرض الشرائحي" />
+        <TextView android:id="@+id/valSlideshow" style="@style/SettingsValue" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/rowRememberBrightness"
+        style="@style/SettingsRow">
+        <TextView style="@style/SettingsLabel" android:text="تفتكر سطوع العارض" />
+        <TextView android:id="@+id/valRememberBrightness" style="@style/SettingsValue" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/rowBrightnessReset"
+        style="@style/SettingsRow">
+        <TextView style="@style/SettingsLabel" android:text="إعادة ضبط السطوع المحفوظ" />
+        <TextView android:id="@+id/valBrightnessReset" style="@style/SettingsValue" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/rowFolders"
+        style="@style/SettingsRow">
+        <TextView style="@style/SettingsLabel" android:text="المجلدات المعروضة في الصفحة الرئيسية" />
+        <TextView style="@style/SettingsValue" android:text="اختيار" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/rowSecure"
+        style="@style/SettingsRow">
+        <TextView style="@style/SettingsLabel" android:text="المجلدات المحمية والخزنة الخاصة" />
+        <TextView style="@style/SettingsValue" android:text="فتح" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/rowBin"
+        style="@style/SettingsRow">
+        <TextView style="@style/SettingsLabel" android:text="سلة المحذوفات" />
+        <TextView android:id="@+id/valBin" style="@style/SettingsValue" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/rowPurge"
+        style="@style/SettingsRow">
+        <TextView style="@style/SettingsLabel" android:text="تفريغ السلة تلقائيًا بعد" />
+        <TextView android:id="@+id/valPurge" style="@style/SettingsValue" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/rowPin"
+        style="@style/SettingsRow">
+        <TextView style="@style/SettingsLabel" android:text="تغيير الرقم السري" />
+        <TextView style="@style/SettingsValue" android:text="تغيير" />
+    </LinearLayout>
+</LinearLayout>

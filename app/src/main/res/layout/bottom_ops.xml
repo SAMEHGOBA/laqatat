@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="horizontal"
+    android:gravity="center">
+
+    <ImageButton
+        android:id="@+id/opDelete"
+        style="@style/OpButton"
+        android:contentDescription="مسح"
+        android:src="@drawable/ic_delete" />
+
+    <ImageButton
+        android:id="@+id/opMove"
+        style="@style/OpButton"
+        android:contentDescription="نقل"
+        android:src="@drawable/ic_move" />
+
+    <ImageButton
+        android:id="@+id/opCopy"
+        style="@style/OpButton"
+        android:contentDescription="نسخ"
+        android:src="@drawable/ic_copy" />
+
+    <ImageButton
+        android:id="@+id/opShare"
+        style="@style/OpButton"
+        android:contentDescription="مشاركة"
+        android:src="@drawable/ic_share" />
+
+    <ImageButton
+        android:id="@+id/opCancel"
+        style="@style/OpButton"
+        android:contentDescription="إلغاء"
+        android:src="@drawable/ic_close" />
+</LinearLayout>
