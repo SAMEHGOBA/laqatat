@@ -18,6 +18,7 @@ class SettingsActivity : BaseActivity() {
     private lateinit var valPurge: TextView
     private lateinit var valRememberBrightness: TextView
     private lateinit var valBrightnessReset: TextView
+    private lateinit var valThumbs: TextView
 
     override fun onResume() {
         super.onResume()
@@ -34,6 +35,7 @@ class SettingsActivity : BaseActivity() {
         valPurge = findViewById(R.id.valPurge)
         valRememberBrightness = findViewById(R.id.valRememberBrightness)
         valBrightnessReset = findViewById(R.id.valBrightnessReset)
+        valThumbs = findViewById(R.id.valThumbs)
 
         findViewById<ImageButton>(R.id.btnSettingsBack).setOnClickListener { finish() }
 
@@ -84,6 +86,27 @@ class SettingsActivity : BaseActivity() {
 
         findViewById<LinearLayout>(R.id.rowPin).setOnClickListener { changePin() }
 
+        findViewById<LinearLayout>(R.id.rowStorageScan).setOnClickListener {
+            startActivity(Intent(this, StorageScanActivity::class.java))
+        }
+
+        findViewById<LinearLayout>(R.id.rowBackup).setOnClickListener {
+            startActivity(Intent(this, BackupActivity::class.java))
+        }
+
+        findViewById<LinearLayout>(R.id.rowMissing).setOnClickListener {
+            startActivity(Intent(this, MissingActivity::class.java))
+        }
+
+        findViewById<LinearLayout>(R.id.rowRecovery).setOnClickListener {
+            startActivity(Intent(this, RecoveryActivity::class.java))
+        }
+
+        findViewById<LinearLayout>(R.id.rowThumbs).setOnClickListener {
+            Prefs.setThumbsEnabled(this, !Prefs.thumbsEnabled(this))
+            refreshValues()
+        }
+
         findViewById<LinearLayout>(R.id.rowRememberBrightness).setOnClickListener {
             Prefs.setRememberBrightness(this, !Prefs.rememberBrightness(this))
             refreshValues()
@@ -126,6 +149,7 @@ class SettingsActivity : BaseActivity() {
             else -> "أبدًا"
         }
         valRememberBrightness.text = if (Prefs.rememberBrightness(this)) "شغال" else "مش شغال"
+        valThumbs.text = if (Prefs.thumbsEnabled(this)) "شغال" else "مش شغال"
         val saved = Prefs.savedBrightness(this)
         valBrightnessReset.text =
             if (saved >= 0f) "محفوظ: ${(saved * 100).toInt()}٪ — دوس للمسح" else "مفيش سطوع محفوظ"

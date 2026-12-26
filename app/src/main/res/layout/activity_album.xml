@@ -33,6 +33,17 @@
             android:ellipsize="end" />
 
         <TextView
+            android:id="@+id/btnDateFilter"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="فلتر التاريخ"
+            android:textColor="@color/accent"
+            android:textSize="14sp"
+            android:alpha="0.6"
+            android:padding="8dp"
+            android:visibility="gone" />
+
+        <TextView
             android:id="@+id/btnSelectAll"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"

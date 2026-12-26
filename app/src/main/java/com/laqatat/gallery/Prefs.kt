@@ -15,6 +15,7 @@ object Prefs {
     private const val KEY_BAR_BOTTOM = "viewer_bar_bottom"
     private const val KEY_SLIDESHOW_MS = "slideshow_ms"
     private const val KEY_BIN_PURGE_DAYS = "bin_purge_days"
+    private const val KEY_THUMBS = "thumbs_enabled"
     private const val KEY_REMEMBER_BRIGHTNESS = "remember_brightness"
     private const val KEY_VIEWER_BRIGHTNESS = "viewer_brightness"
 
@@ -68,6 +69,12 @@ object Prefs {
         p(c).edit().putLong(KEY_SLIDESHOW_MS, ms).apply()
     }
 
+    fun thumbsEnabled(c: Context): Boolean = p(c).getBoolean(KEY_THUMBS, true)
+
+    fun setThumbsEnabled(c: Context, b: Boolean) {
+        p(c).edit().putBoolean(KEY_THUMBS, b).apply()
+    }
+
     fun rememberBrightness(c: Context): Boolean = p(c).getBoolean(KEY_REMEMBER_BRIGHTNESS, true)
 
     fun setRememberBrightness(c: Context, b: Boolean) {
@@ -95,6 +102,30 @@ object Prefs {
 
     fun setNomediaEnabled(c: Context, b: Boolean) {
         p(c).edit().putBoolean(KEY_NOMEDIA, b).apply()
+    }
+
+    /** The values that may leave the app in a settings backup. Anything not listed here
+     *  (PIN, protected folder lists, vault flags) never gets exported. */
+    fun exportableValues(c: Context): Map<String, Any?> = linkedMapOf(
+        KEY_BAR_BOTTOM to barBottom(c),
+        KEY_SLIDESHOW_MS to slideshowMs(c),
+        KEY_THUMBS to thumbsEnabled(c),
+        KEY_REMEMBER_BRIGHTNESS to rememberBrightness(c),
+        KEY_BIN_PURGE_DAYS to binPurgeDays(c)
+    )
+
+    /** Applies imported settings. Only keys this app knows are written; callers are expected
+     *  to have filtered through SettingsBackup.parseImport first. */
+    fun applyImported(c: Context, values: Map<String, Any>) {
+        for ((k, v) in values) {
+            when (k) {
+                KEY_BAR_BOTTOM -> if (v is Boolean) setBarBottom(c, v)
+                KEY_SLIDESHOW_MS -> if (v is Long || v is Int) setSlideshowMs(c, (v as Number).toLong())
+                KEY_THUMBS -> if (v is Boolean) setThumbsEnabled(c, v)
+                KEY_REMEMBER_BRIGHTNESS -> if (v is Boolean) setRememberBrightness(c, v)
+                KEY_BIN_PURGE_DAYS -> if (v is Long || v is Int) setBinPurgeDays(c, (v as Number).toInt())
+            }
+        }
     }
 
     private fun hashPin(pin: String, salt: ByteArray): String {

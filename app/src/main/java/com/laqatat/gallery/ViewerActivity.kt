@@ -46,6 +46,11 @@ class ViewerActivity : BaseActivity() {
     private lateinit var btnSlideshow: ImageButton
 
     private var brightness = -1f
+    // 0 = bars visible, 1 = immersive clean, 2 = immersive + info panel
+    private var uiState = 0
+    private lateinit var infoPanel: View
+    private lateinit var infoName: TextView
+    private lateinit var infoDetails: TextView
     private val handler = Handler(Looper.getMainLooper())
     private var slideshowOn = false
     private val slideshowTick = object : Runnable {
@@ -73,6 +78,9 @@ class ViewerActivity : BaseActivity() {
         thumbStrip = findViewById(R.id.thumbStrip)
         brightnessOverlay = findViewById(R.id.brightnessOverlay)
         btnSlideshow = findViewById(R.id.btnSlideshow)
+        infoPanel = findViewById(R.id.infoPanel)
+        infoName = findViewById(R.id.infoName)
+        infoDetails = findViewById(R.id.infoDetails)
 
         if (intent.action == Intent.ACTION_VIEW && intent.data != null) {
             val uri = intent.data!!
@@ -101,6 +109,7 @@ class ViewerActivity : BaseActivity() {
                 thumbAdapter.current = position
                 thumbAdapter.notifyDataSetChanged()
                 thumbStrip.scrollToPosition(position)
+                if (uiState == 2) fillInfo()
             }
         })
 
@@ -121,7 +130,10 @@ class ViewerActivity : BaseActivity() {
                 if (thumbStrip.visibility == View.VISIBLE) View.GONE else View.VISIBLE
         }
         btnSlideshow.setOnClickListener { toggleSlideshow() }
-        findViewById<ImageButton>(R.id.btnInfo).setOnClickListener { showInfo() }
+        findViewById<ImageButton>(R.id.btnInfo).setOnClickListener {
+            uiState = 2
+            applyUiState()
+        }
         findViewById<ImageButton>(R.id.btnViewerShare).setOnClickListener { shareCurrent() }
         val btnDelete = findViewById<ImageButton>(R.id.btnViewerDelete)
         val btnMore = findViewById<ImageButton>(R.id.btnMore)
@@ -193,11 +205,10 @@ class ViewerActivity : BaseActivity() {
             Toast.makeText(this, "الملف ده مش متاح للنقل", Toast.LENGTH_SHORT).show()
             return
         }
-        FolderPickerDialog.show(
-            this, if (move) "نقل «${src.name}» إلى" else "نسخ «${src.name}» إلى",
-            multi = false, prechecked = emptySet(), allowNewFolder = true
+        showDest(
+            if (move) "نقل «${src.name}» إلى" else "نسخ «${src.name}» إلى"
         ) { chosen ->
-            val destDir = chosen.firstOrNull()?.let { File(it) } ?: return@show
+            val destDir = chosen.firstOrNull()?.let { File(it) } ?: return@showDest
             val dest = MediaRepo.uniqueDest(destDir, src.name)
             thread {
                 val item = ImageItem(0, src.absolutePath, src.name, src.length(),
@@ -332,10 +343,78 @@ class ViewerActivity : BaseActivity() {
         handler.postDelayed(hideOverlayTick, 900)
     }
 
+    private fun applyImmersive(immersive: Boolean) {
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            val c = window.insetsController ?: return
+            if (immersive) {
+                c.systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                c.hide(android.view.WindowInsets.Type.systemBars())
+            } else {
+                c.show(android.view.WindowInsets.Type.systemBars())
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = if (immersive) {
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                    View.SYSTEM_UI_FLAG_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+            } else {
+                View.SYSTEM_UI_FLAG_VISIBLE
+            }
+        }
+    }
+
+    private fun applyUiState() {
+        when (uiState) {
+            0 -> {
+                topBar.visibility = View.VISIBLE
+                infoPanel.visibility = View.GONE
+                applyImmersive(false)
+            }
+            1 -> {
+                topBar.visibility = View.GONE
+                thumbStrip.visibility = View.GONE
+                infoPanel.visibility = View.GONE
+                applyImmersive(true)
+            }
+            2 -> {
+                topBar.visibility = View.GONE
+                infoPanel.visibility = View.VISIBLE
+                fillInfo()
+                applyImmersive(true)
+            }
+        }
+    }
+
     private fun toggleUi() {
-        val show = topBar.visibility != View.VISIBLE
-        topBar.visibility = if (show) View.VISIBLE else View.GONE
-        if (!show) thumbStrip.visibility = View.GONE
+        uiState = (uiState + 1) % 3
+        applyUiState()
+    }
+
+    private fun fillInfo() {
+        val p = paths.getOrNull(pager.currentItem) ?: return
+        val f = currentFile()
+        infoName.text = f?.name ?: p.substringAfterLast('/')
+        val sb = StringBuilder()
+        if (f != null) {
+            val opts = BitmapFactory.Options()
+            opts.inJustDecodeBounds = true
+            BitmapFactory.decodeFile(f.absolutePath, opts)
+            if (opts.outWidth > 0 && opts.outHeight > 0) {
+                val mp = (opts.outWidth.toLong() * opts.outHeight) / 1_000_000.0
+                sb.append("الأبعاد: ${opts.outWidth} × ${opts.outHeight} بكسل (")
+                    .append(String.format("%.1f", mp)).append(" ميجا بكسل)\n")
+            }
+            sb.append("الحجم: ").append(MediaRepo.formatSize(f.length())).append("\n")
+            sb.append("التاريخ: ").append(MediaRepo.formatDate(f.lastModified() / 1000)).append("\n")
+            sb.append("المكان: ").append(f.parent ?: "")
+        } else {
+            sb.append("مصدر خارجي (مش ملف على الجهاز)")
+        }
+        infoDetails.text = sb.toString()
     }
 
     override fun onPause() {

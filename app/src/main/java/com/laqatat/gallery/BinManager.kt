@@ -92,32 +92,38 @@ object BinManager {
         return ok
     }
 
+    /** COPY-ONLY restore (v1.13): copies the bin file back, verifies the copy
+     *  by content hash AND that it opens, and keeps both the bin copy and the
+     *  index entry. If an identical file (same SHA-256) already sits at the
+     *  original path it counts as restored without duplicating. Deletion of
+     *  bin copies stays a separate explicit user action. */
     fun restore(c: Context, e: BinEntry): Boolean {
         return try {
-            var dest = File(e.originalPath)
+            val src = e.file(c)
+            if (!src.exists()) return false
+            val srcHash = MediaRepo.sha256(src) ?: return false
+            val original = File(e.originalPath)
+            if (original.exists() && MediaRepo.sha256(original) == srcHash) return true
+            var dest = original
             dest.parentFile?.mkdirs()
             var n = 1
             while (dest.exists()) {
-                val base = File(e.originalPath).nameWithoutExtension
-                val ext = File(e.originalPath).extension.let { if (it.isEmpty()) "" else ".$it" }
+                val base = original.nameWithoutExtension
+                val ext = original.extension.let { if (it.isEmpty()) "" else ".$it" }
                 dest = File(dest.parentFile, base + "_" + n + ext)
                 n++
             }
-            val src = e.file(c)
-            val moved = src.renameTo(dest) || run {
-                FileInputStream(src).use { inp ->
-                    FileOutputStream(dest).use { out -> inp.copyTo(out) }
-                }
-                src.delete()
+            FileInputStream(src).use { inp ->
+                FileOutputStream(dest).use { out -> inp.copyTo(out) }
             }
-            if (moved) {
-                MediaRepo.scan(c, dest.absolutePath)
-                val entries = list(c)
-                entries.removeAll { it.id == e.id }
-                save(c, entries)
-                MediaRepo.invalidateCache()
-                true
-            } else false
+            val ok = MediaRepo.sha256(dest) == srcHash && MediaRepo.opensOk(dest.absolutePath)
+            if (!ok) {
+                dest.delete()
+                return false
+            }
+            MediaRepo.scan(c, dest.absolutePath)
+            MediaRepo.invalidateCache()
+            true
         } catch (ex: Exception) {
             ex.printStackTrace()
             false

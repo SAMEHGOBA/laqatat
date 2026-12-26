@@ -45,6 +45,27 @@
     </LinearLayout>
 
     <LinearLayout
+        android:id="@+id/rowThumbs"
+        style="@style/SettingsRow">
+        <TextView style="@style/SettingsLabel" android:text="تفعيل المصغرات (صور مصغرة في القوائم)" />
+        <TextView android:id="@+id/valThumbs" style="@style/SettingsValue" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/rowStorageScan"
+        style="@style/SettingsRow">
+        <TextView style="@style/SettingsLabel" android:text="تقرير التخزين والبحث عن الصور المخفية" />
+        <TextView style="@style/SettingsValue" android:text="فتح" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/rowRecovery"
+        style="@style/SettingsRow">
+        <TextView style="@style/SettingsLabel" android:text="استعادة الملفات من تخزين التطبيق" />
+        <TextView style="@style/SettingsValue" android:text="فتح" />
+    </LinearLayout>
+
+    <LinearLayout
         android:id="@+id/rowRememberBrightness"
         style="@style/SettingsRow">
         <TextView style="@style/SettingsLabel" android:text="تفتكر سطوع العارض" />
@@ -84,6 +105,20 @@
         style="@style/SettingsRow">
         <TextView style="@style/SettingsLabel" android:text="تفريغ السلة تلقائيًا بعد" />
         <TextView android:id="@+id/valPurge" style="@style/SettingsValue" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/rowBackup"
+        style="@style/SettingsRow">
+        <TextView style="@style/SettingsLabel" android:text="نسخة احتياطية للإعدادات (Google Drive)" />
+        <TextView style="@style/SettingsValue" android:text="فتح" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/rowMissing"
+        style="@style/SettingsRow">
+        <TextView style="@style/SettingsLabel" android:text="فين صوري؟ (مجلدات مخفية)" />
+        <TextView style="@style/SettingsValue" android:text="فتح" />
     </LinearLayout>
 
     <LinearLayout

@@ -25,6 +25,8 @@ class VaultPickerActivity : BaseActivity() {
     private var current: File = Environment.getExternalStorageDirectory()
     private val selected = HashSet<String>()
     private var browseMode = false
+    private var pickSecureMode = false
+    private var pickDestMode = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -33,7 +35,14 @@ class VaultPickerActivity : BaseActivity() {
         pathLabel = findViewById(R.id.pickerPath)
         recycler = findViewById(R.id.pickerRecycler)
         importBtn = findViewById(R.id.btnImport)
+        val bulkRow = findViewById<View>(R.id.pickerBulkRow)
         browseMode = intent.getStringExtra("mode") == "browse"
+        pickSecureMode = intent.getStringExtra("mode") == "pick_secure"
+        // The old encrypt-and-move vault import mode is gone: nothing in this
+        // app moves photos into private storage anymore. Any unknown mode
+        // falls back to plain browsing.
+        pickDestMode = intent.getStringExtra("mode") == "pick_dest"
+        if (!pickSecureMode && !pickDestMode) browseMode = true
 
         adapter = PickAdapter()
         recycler.layoutManager = LinearLayoutManager(this)
@@ -41,7 +50,40 @@ class VaultPickerActivity : BaseActivity() {
 
         findViewById<ImageButton>(R.id.btnPickerBack).setOnClickListener { goUpOrFinish() }
 
-        if (browseMode) {
+        if (pickSecureMode) {
+            findViewById<TextView>(R.id.pickerTitle).text = "اختار مجلدات للقسم الخاص"
+            bulkRow.visibility = View.VISIBLE
+            findViewById<TextView>(R.id.btnPickAll).setOnClickListener {
+                for (f in adapter.items) if (f.isDirectory) selected.add(f.absolutePath)
+                adapter.notifyDataSetChanged()
+                updateImportBtn()
+            }
+            findViewById<TextView>(R.id.btnPickNone).setOnClickListener {
+                selected.clear()
+                adapter.notifyDataSetChanged()
+                updateImportBtn()
+            }
+            importBtn.text = "إضافة المجلدات للقسم الخاص"
+            importBtn.isEnabled = true
+            importBtn.setOnClickListener {
+                val toAdd = if (selected.isEmpty()) setOf(current.absolutePath) else selected.toSet()
+                val s = Prefs.secureFolders(this)
+                s.addAll(toAdd)
+                Prefs.setSecureFolders(this, s)
+                Toast.makeText(this, "اتضافت ${toAdd.size} مجلد للقسم الخاص", Toast.LENGTH_SHORT).show()
+                finish()
+            }
+        } else if (pickDestMode) {
+            findViewById<TextView>(R.id.pickerTitle).text = intent.getStringExtra("title") ?: "اختار المكان"
+            importBtn.text = "اختيار المجلد ده كوجهة"
+            importBtn.isEnabled = true
+            importBtn.setOnClickListener {
+                val r = android.content.Intent()
+                r.putExtra("dest", current.absolutePath)
+                setResult(RESULT_OK, r)
+                finish()
+            }
+        } else if (browseMode) {
             importBtn.text = "عرض صور المجلد ده"
             importBtn.isEnabled = true
             importBtn.setOnClickListener {
@@ -51,8 +93,6 @@ class VaultPickerActivity : BaseActivity() {
                 i.putExtra(AlbumActivity.EXTRA_FILESYSTEM, true)
                 startActivity(i)
             }
-        } else {
-            importBtn.setOnClickListener { doImport() }
         }
 
         loadDir(current)
@@ -86,22 +126,12 @@ class VaultPickerActivity : BaseActivity() {
     }
 
     private fun updateImportBtn() {
-        importBtn.text = "نقل للخزنة (${selected.size})"
-        importBtn.isEnabled = selected.isNotEmpty()
-    }
-
-    private fun doImport() {
-        if (selected.isEmpty()) return
-        importBtn.isEnabled = false
-        importBtn.text = "جاري التشفير والنقل..."
-        val paths = selected.toSet()
-        thread {
-            val n = VaultManager.importPaths(this, paths)
-            runOnUiThread {
-                Toast.makeText(this, "اتنقلت $n ملف للخزنة المشفرة", Toast.LENGTH_LONG).show()
-                finish()
-            }
+        if (pickSecureMode) {
+            importBtn.text = "إضافة المجلدات للقسم الخاص (${selected.size})"
+            importBtn.isEnabled = true
+            return
         }
+        importBtn.isEnabled = true
     }
 
     inner class PickAdapter : RecyclerView.Adapter<PickAdapter.VH>() {
@@ -140,19 +170,37 @@ class VaultPickerActivity : BaseActivity() {
             }
             h.check.setOnCheckedChangeListener(null)
             h.check.isChecked = selected.contains(f.absolutePath)
-            h.check.visibility = if (browseMode) View.GONE else View.VISIBLE
+            h.check.visibility = when {
+                browseMode || pickDestMode -> View.GONE
+                pickSecureMode && !isDir -> View.GONE
+                else -> View.VISIBLE
+            }
             val toggle = View.OnClickListener {
-                if (isDir && it === h.itemView) {
-                    loadDir(f)
-                } else {
-                    if (selected.contains(f.absolutePath)) selected.remove(f.absolutePath)
-                    else selected.add(f.absolutePath)
-                    h.check.isChecked = selected.contains(f.absolutePath)
-                    updateImportBtn()
+                when {
+                    pickSecureMode && isDir -> {
+                        if (selected.contains(f.absolutePath)) selected.remove(f.absolutePath)
+                        else selected.add(f.absolutePath)
+                        h.check.isChecked = selected.contains(f.absolutePath)
+                        updateImportBtn()
+                    }
+                    pickSecureMode -> {
+                        // files not selectable in this mode
+                    }
+                    pickDestMode -> { if (isDir) loadDir(f) }
+                    isDir && it === h.itemView -> loadDir(f)
+                    else -> {
+                        if (selected.contains(f.absolutePath)) selected.remove(f.absolutePath)
+                        else selected.add(f.absolutePath)
+                        h.check.isChecked = selected.contains(f.absolutePath)
+                        updateImportBtn()
+                    }
                 }
             }
             h.itemView.setOnClickListener(toggle)
             h.check.setOnClickListener(toggle)
+            h.icon.setOnClickListener {
+                if (isDir) loadDir(f)
+            }
         }
     }
 }

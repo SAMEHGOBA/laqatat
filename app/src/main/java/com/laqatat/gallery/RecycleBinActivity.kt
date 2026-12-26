@@ -51,6 +51,54 @@ class RecycleBinActivity : BaseActivity() {
 
         findViewById<ImageButton>(R.id.btnBinBack).setOnClickListener { finish() }
 
+        findViewById<TextView>(R.id.btnRestoreAllBin).setOnClickListener {
+            val all = BinManager.list(this)
+            if (all.isEmpty()) {
+                Toast.makeText(this, "السلة فاضية", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            AlertDialog.Builder(this)
+                .setTitle("استرجاع كل السلة")
+                .setMessage(
+                    "هيتنسخ ${all.size} ملف (${MediaRepo.formatSize(all.sumOf { it.size })}) لأماكنهم الأصلية اللي اتمسحوا منها.\n\n" +
+                        "مفيش ملف بيتحط فوق ملف موجود (لو الاسم موجود بيترجع برقم جنب الاسم)، وكل نسخة بتتأكد بالهاش وبفتحها — والنسخ في السلة مش بتتمسح من العملية دي أبدًا، تمسحها بنفسك لما تتأكد."
+                )
+                .setNegativeButton("إلغاء", null)
+                .setPositiveButton("استرجاع الكل") { _, _ ->
+                    val pd = android.app.ProgressDialog(this)
+                    pd.setTitle("جاري الاسترجاع... متقفلش التطبيق")
+                    pd.setProgressStyle(android.app.ProgressDialog.STYLE_HORIZONTAL)
+                    pd.max = all.size
+                    pd.setCancelable(false)
+                    pd.setCanceledOnTouchOutside(false)
+                    pd.show()
+                    thread {
+                        var ok = 0
+                        all.forEachIndexed { i, e ->
+                            runOnUiThread { pd.progress = i + 1; pd.setMessage(e.name) }
+                            if (BinManager.restore(this, e)) ok++
+                        }
+                        val failed = all.size - ok
+                        runOnUiThread {
+                            pd.dismiss()
+                            AlertDialog.Builder(this)
+                                .setTitle("خلص الاسترجاع")
+                                .setMessage(
+                                    (if (failed == 0)
+                                        "اتنسخ $ok ملف لمكانه الأصلي بنجاح."
+                                    else
+                                        "اتنسخ $ok ملف، وفشل $failed (نسخهم في السلة سليمة وموجودة).") +
+                                        "\n\nالنسخ في السلة لسه موجودة — امسحها بنفسك بعد ما تتأكد إن كل حاجة رجعت."
+                                )
+                                .setPositiveButton("تمام", null)
+                                .show()
+                            loadBin()
+                        }
+                    }
+                }
+                .show()
+        }
+
         findViewById<TextView>(R.id.btnEmptyBin).setOnClickListener {
             AlertDialog.Builder(this)
                 .setTitle("إفراغ السلة")
@@ -74,7 +122,7 @@ class RecycleBinActivity : BaseActivity() {
                 var n = 0
                 for (e in items) if (BinManager.restore(this, e)) n++
                 runOnUiThread {
-                    Toast.makeText(this, "اترجع $n عنصر لمكانه الأصلي", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "اتنسخ $n عنصر لمكانه الأصلي (النسخ في السلة لسه موجودة)", Toast.LENGTH_SHORT).show()
                     loadBin()
                 }
             }
@@ -82,13 +130,21 @@ class RecycleBinActivity : BaseActivity() {
 
         findViewById<ImageButton>(R.id.opDeleteForever).setOnClickListener {
             val items = selectedEntries()
-            thread {
-                val n = BinManager.deletePermanent(this, items)
-                runOnUiThread {
-                    Toast.makeText(this, "اتمسح $n عنصر نهائيًا", Toast.LENGTH_SHORT).show()
-                    loadBin()
+            if (items.isEmpty()) return@setOnClickListener
+            AlertDialog.Builder(this)
+                .setTitle("مسح نهائي")
+                .setMessage("هيتمسح ${items.size} عنصر من السلة نهائيًا، ومش هيرجع. متأكد؟")
+                .setNegativeButton("إلغاء", null)
+                .setPositiveButton("امسح نهائيًا") { _, _ ->
+                    thread {
+                        val n = BinManager.deletePermanent(this, items)
+                        runOnUiThread {
+                            Toast.makeText(this, "اتمسح $n عنصر نهائيًا", Toast.LENGTH_SHORT).show()
+                            loadBin()
+                        }
+                    }
                 }
-            }
+                .show()
         }
 
         findViewById<ImageButton>(R.id.opCancelBin).setOnClickListener {

@@ -71,6 +71,11 @@ class MainActivity : BaseActivity() {
         }
 
         findViewById<Button>(R.id.btnGrant).setOnClickListener { requestAccess() }
+
+        // Quiet update check: says nothing at all unless a strictly newer release is published.
+        Updater.check(this) { update ->
+            if (!isFinishing) Updater.offer(this, update)
+        }
     }
 
     override fun onResume() {
@@ -165,7 +170,6 @@ class MainActivity : BaseActivity() {
                     val s = Prefs.secureFolders(this)
                     s.add(album.path)
                     Prefs.setSecureFolders(this, s)
-                    if (Prefs.nomediaEnabled(this)) MediaRepo.applyNomedia(s, true)
                     loadAlbums()
                     Toast.makeText(this, "«${album.name}» بقى محمي بالرقم السري", Toast.LENGTH_SHORT).show()
                 }

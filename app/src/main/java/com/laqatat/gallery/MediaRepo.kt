@@ -1,7 +1,10 @@
 package com.laqatat.gallery
 
 import android.content.Context
+import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
 import android.media.MediaScannerConnection
+import android.os.Environment
 import android.provider.MediaStore
 import java.io.File
 import java.io.FileInputStream
@@ -9,6 +12,7 @@ import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.security.MessageDigest
 
 data class ImageItem(
     val id: Long,
@@ -42,7 +46,7 @@ object MediaRepo {
 
     private fun queryRaw(context: Context): List<ImageItem> {
         cache?.let {
-            if (System.currentTimeMillis() - it.first < 5000) return it.second
+            if (System.currentTimeMillis() - it.first < 30000) return it.second
         }
         val list = ArrayList<ImageItem>()
         val uri = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
@@ -95,11 +99,30 @@ object MediaRepo {
         }
     }
 
-    /** Images in PIN-secured folders only. */
+    /** Images in PIN-secured folders only. Listed from the filesystem (not
+     *  MediaStore) so they still show even with a .nomedia file in place. */
     fun secureImages(context: Context): List<ImageItem> {
         val secure = Prefs.secureFolders(context)
         if (secure.isEmpty()) return emptyList()
-        return queryRaw(context).filter { secure.contains(it.folder) }
+        val out = ArrayList<ImageItem>()
+        for (folder in secure) {
+            val dir = File(folder)
+            if (!dir.exists() || !dir.isDirectory) continue
+            try {
+                dir.listFiles()?.forEach { f ->
+                    if (f.isFile && IMAGE_EXTENSIONS.contains(f.extension.lowercase())) {
+                        out.add(
+                            ImageItem(0, f.absolutePath, f.name, f.length(),
+                                f.lastModified() / 1000, 0, 0)
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
+        out.sortByDescending { it.dateModified }
+        return out
     }
 
     fun albums(context: Context): List<Album> {
@@ -183,8 +206,16 @@ object MediaRepo {
                 if (move && src.renameTo(dest)) {
                     ok++
                 } else {
+                    // copy, prove the copy matches the source, and only then let a move
+                    // delete the source. A copy that cannot be proven is thrown away.
+                    val srcHash = MediaRepo.sha256(src)
                     FileInputStream(src).use { inp ->
                         FileOutputStream(dest).use { out -> inp.copyTo(out) }
+                    }
+                    val copyOk = srcHash != null && MediaRepo.sha256(dest) == srcHash
+                    if (!copyOk) {
+                        dest.delete()
+                        continue
                     }
                     if (move) {
                         if (src.delete()) ok++ else {
@@ -212,18 +243,216 @@ object MediaRepo {
         }
     }
 
-    fun applyNomedia(folders: Set<String>, enable: Boolean) {
+    /** Re-scan every file in a folder so MediaStore picks it up again
+     *  (used after removing a .nomedia file). */
+    fun rescanFolder(context: Context, folder: String) {
+        try {
+            val paths = File(folder).listFiles()
+                ?.filter { it.isFile && !it.name.startsWith(".") }
+                ?.map { it.absolutePath }?.toTypedArray() ?: return
+            if (paths.isNotEmpty()) {
+                MediaScannerConnection.scanFile(context, paths, null, null)
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
+
+    /** Removes .nomedia markers so a folder shows up again everywhere.
+     *  This app no longer writes .nomedia anywhere: a folder hidden that way outlives an
+     *  uninstall and cannot be undone from inside the app, which is the worst kind of hidden. */
+    fun removeNomedia(folders: Set<String>) {
         for (f in folders) {
             try {
                 val nomedia = File(f, ".nomedia")
-                if (enable) {
-                    if (!nomedia.exists()) nomedia.createNewFile()
-                } else {
-                    if (nomedia.exists()) nomedia.delete()
+                if (nomedia.exists()) nomedia.delete()
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
+    }
+
+    data class DirStat(val label: String, val path: String, val files: Int, val size: Long)
+
+    private fun statDir(label: String, dir: File?): DirStat {
+        var count = 0
+        var size = 0L
+        if (dir != null && dir.exists()) {
+            try {
+                dir.walkTopDown().forEach {
+                    if (it.isFile) { count++; size += it.length() }
                 }
             } catch (e: Exception) {
                 e.printStackTrace()
             }
+        }
+        return DirStat(label, dir?.absolutePath ?: "", count, size)
+    }
+
+    /** Every directory inside the app's private data dir, with size. */
+    fun appStorageReport(context: Context): List<DirStat> {
+        val out = ArrayList<DirStat>()
+        val dataDir = File(context.applicationInfo.dataDir)
+        try {
+            dataDir.listFiles()?.sortedBy { it.name }?.forEach { child ->
+                if (child.isDirectory) out.add(statDir(child.name, child))
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+        try {
+            context.getExternalFilesDir(null)?.parentFile?.let {
+                out.add(statDir("Android/data (تخزين خارجي)", it))
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+        return out
+    }
+
+    /** Clears only temporary caches (thumbnails etc). Never touches photos. */
+    fun clearCaches(context: Context) {
+        try {
+            context.cacheDir.deleteRecursively()
+            context.cacheDir.mkdirs()
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+        try {
+            context.externalCacheDir?.let {
+                it.deleteRecursively()
+                it.mkdirs()
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
+
+    data class FolderScan(
+        val path: String,
+        var count: Int,
+        var size: Long,
+        var hasNomedia: Boolean,
+        var inMediaStore: Boolean,
+        var hiddenByApp: Boolean,
+        var securedByApp: Boolean
+    )
+
+    /** Walks ALL shared storage on the filesystem (bypassing MediaStore, so it
+     *  finds photos hidden by .nomedia too) and groups images by folder. */
+    fun deepScanImages(context: Context, onProgress: (String) -> Unit): List<FolderScan> {
+        val root = Environment.getExternalStorageDirectory()
+        val map = LinkedHashMap<String, FolderScan>()
+        val stack = ArrayDeque<File>()
+        stack.add(root)
+        var visited = 0
+        while (stack.isNotEmpty()) {
+            val dir = stack.removeLast()
+            if (++visited % 40 == 0) onProgress(dir.absolutePath)
+            val files = try {
+                dir.listFiles()
+            } catch (e: Exception) {
+                null
+            } ?: continue
+            var hasNomedia = false
+            for (f in files) {
+                try {
+                    if (f.isDirectory) {
+                        if (!f.name.startsWith(".")) stack.add(f)
+                    } else if (f.name == ".nomedia") {
+                        hasNomedia = true
+                    } else if (IMAGE_EXTENSIONS.contains(f.extension.lowercase())) {
+                        val s = map.getOrPut(dir.absolutePath) {
+                            FolderScan(dir.absolutePath, 0, 0L, false, false, false, false)
+                        }
+                        s.count++
+                        s.size += f.length()
+                    }
+                } catch (e: Exception) {
+                    // skip unreadable entries
+                }
+            }
+            if (hasNomedia) map[dir.absolutePath]?.hasNomedia = true
+        }
+        val msFolders = HashSet<String>()
+        try {
+            context.contentResolver.query(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                arrayOf(MediaStore.Images.Media.DATA), null, null, null
+            )?.use { c ->
+                val i = c.getColumnIndexOrThrow(MediaStore.Images.Media.DATA)
+                while (c.moveToNext()) {
+                    c.getString(i)?.let { p -> File(p).parent?.let { msFolders.add(it) } }
+                }
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+        val hidden = Prefs.hiddenFolders(context)
+        val secure = Prefs.secureFolders(context)
+        for (fs in map.values) {
+            fs.inMediaStore = msFolders.contains(fs.path)
+            fs.hiddenByApp = hidden.contains(fs.path)
+            fs.securedByApp = secure.contains(fs.path)
+        }
+        return map.values.sortedByDescending { it.size }
+    }
+
+    /** Removes .nomedia, un-hides from the app's main view, and re-scans the
+     *  folder's files into MediaStore so every gallery app sees it again.
+     *  Never deletes or moves any photo. */
+    fun revealFolder(context: Context, folder: String) {
+        try {
+            File(folder, ".nomedia").delete()
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+        val hidden = Prefs.hiddenFolders(context)
+        if (hidden.remove(folder)) Prefs.setHiddenFolders(context, hidden)
+        rescanFolder(context, folder)
+        invalidateCache()
+    }
+
+    private val VIDEO_EXT = setOf("mp4", "3gp", "mkv", "webm", "avi", "mov", "ts")
+
+    /** SHA-256 of a file's content, or null on read failure. */
+    fun sha256(f: File): String? {
+        return try {
+            val md = MessageDigest.getInstance("SHA-256")
+            FileInputStream(f).use { inp ->
+                val buf = ByteArray(64 * 1024)
+                var r = inp.read(buf)
+                while (r >= 0) {
+                    if (r > 0) md.update(buf, 0, r)
+                    r = inp.read(buf)
+                }
+            }
+            md.digest().joinToString("") { "%02x".format(it) }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /** True when the file actually opens as a readable image/video. */
+    fun opensOk(path: String): Boolean {
+        return try {
+            val ext = File(path).extension.lowercase()
+            if (VIDEO_EXT.contains(ext)) {
+                val r = MediaMetadataRetriever()
+                try {
+                    r.setDataSource(path)
+                    true
+                } finally {
+                    try { r.release() } catch (e: Exception) { }
+                }
+            } else {
+                val o = BitmapFactory.Options()
+                o.inJustDecodeBounds = true
+                BitmapFactory.decodeFile(path, o)
+                o.outWidth > 0 && o.outHeight > 0
+            }
+        } catch (e: Exception) {
+            false
         }
     }
 

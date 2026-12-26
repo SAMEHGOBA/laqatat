@@ -1,5 +1,7 @@
 package com.laqatat.gallery
 
+import android.app.AlertDialog
+import android.app.DatePickerDialog
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -11,6 +13,9 @@ import androidx.core.content.FileProvider
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
 import kotlin.concurrent.thread
 
 class AlbumActivity : BaseActivity() {
@@ -27,6 +32,12 @@ class AlbumActivity : BaseActivity() {
     private lateinit var bottomBar: View
     private lateinit var titleView: TextView
     private lateinit var adapter: ImagesAdapter
+    private lateinit var filterButton: TextView
+    private var allImages: List<ImageItem> = emptyList()
+
+    // Date filter (screenshots album). 0 = no limit. Epoch millis, day-aligned.
+    private var filterFrom: Long = 0L
+    private var filterTo: Long = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -60,6 +71,11 @@ class AlbumActivity : BaseActivity() {
         recycler.adapter = adapter
 
         findViewById<ImageButton>(R.id.btnBack).setOnClickListener { finish() }
+        filterButton = findViewById(R.id.btnDateFilter)
+        if (isScreenshotsAlbum()) {
+            filterButton.visibility = View.VISIBLE
+            filterButton.setOnClickListener { showDateFilterDialog() }
+        }
         findViewById<TextView>(R.id.btnSelectAll).setOnClickListener {
             adapter.selectAll()
             updateBottomBar()
@@ -95,11 +111,88 @@ class AlbumActivity : BaseActivity() {
                 MediaRepo.imagesInFolder(this, folder)
             }
             runOnUiThread {
-                adapter.clearSelection()
-                adapter.images = images
-                adapter.notifyDataSetChanged()
-                updateBottomBar()
+                allImages = images
+                applyFilter()
             }
+        }
+    }
+
+    private fun isScreenshotsAlbum(): Boolean {
+        val n = intent.getStringExtra(EXTRA_NAME) ?: File(folder).name
+        val low = n.lowercase(Locale.ROOT)
+        return low.contains("screenshot") || n == "لقطات الشاشة" || n == "صور الشاشة"
+    }
+
+    private fun applyFilter() {
+        val list = allImages.filter { it ->
+            val d = it.dateModified * 1000L
+            if (filterFrom == 0L && filterTo == 0L) true
+            else if (d <= 0L) false
+            else (filterFrom == 0L || d >= filterFrom) && (filterTo == 0L || d <= filterTo)
+        }
+        adapter.clearSelection()
+        adapter.images = list
+        adapter.notifyDataSetChanged()
+        updateBottomBar()
+        filterButton.alpha = if (filterFrom == 0L && filterTo == 0L) 0.6f else 1f
+    }
+
+    private fun fmtDate(ms: Long): String =
+        SimpleDateFormat("d MMM yyyy", Locale("ar", "EG")).format(java.util.Date(ms))
+
+    private fun showDateFilterDialog() {
+        val items = arrayOf(
+            if (filterFrom == 0L) "من تاريخ" else "من تاريخ: " + fmtDate(filterFrom),
+            if (filterTo == 0L) "إلى تاريخ" else "إلى تاريخ: " + fmtDate(filterTo),
+            "مسح الفلتر"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("فلتر التاريخ")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> pickDate(filterFrom) { ms ->
+                        filterFrom = ms
+                        normalizeRange()
+                        applyFilter()
+                        showDateFilterDialog()
+                    }
+                    1 -> pickDate(filterTo) { ms ->
+                        filterTo = ms + 86399999L
+                        normalizeRange()
+                        applyFilter()
+                        showDateFilterDialog()
+                    }
+                    else -> {
+                        filterFrom = 0L
+                        filterTo = 0L
+                        applyFilter()
+                    }
+                }
+            }
+            .setNegativeButton("إغلاق", null)
+            .show()
+    }
+
+    private fun pickDate(initialMs: Long, onPick: (Long) -> Unit) {
+        val cal = Calendar.getInstance()
+        if (initialMs > 0L) cal.timeInMillis = initialMs
+        DatePickerDialog(
+            this,
+            { _, y, m, d ->
+                val c = Calendar.getInstance()
+                c.set(y, m, d, 0, 0, 0)
+                c.set(Calendar.MILLISECOND, 0)
+                onPick(c.timeInMillis)
+            },
+            cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)
+        ).show()
+    }
+
+    private fun normalizeRange() {
+        if (filterFrom != 0L && filterTo != 0L && filterFrom > filterTo) {
+            val a = filterFrom
+            filterFrom = filterTo
+            filterTo = a + 86399999L
         }
     }
 
@@ -135,9 +228,8 @@ class AlbumActivity : BaseActivity() {
     private fun moveOrCopySelected(move: Boolean) {
         val items = adapter.selectedItems()
         val title = if (move) "نقل إلى" else "نسخ إلى"
-        FolderPickerDialog.show(this, title, multi = false, prechecked = emptySet(),
-            allowNewFolder = true) { chosen ->
-            val dest = chosen.firstOrNull() ?: return@show
+        showDest(title) { chosen ->
+            val dest = chosen.firstOrNull() ?: return@showDest
             thread {
                 val n = MediaRepo.copyOrMove(this, items, File(dest), move)
                 runOnUiThread {

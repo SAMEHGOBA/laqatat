@@ -31,10 +31,11 @@ class AlbumsAdapter(
         val a = albums[position]
         h.name.text = a.name
         h.count.text = "${a.count} صورة"
-        if (a.coverPath != null) {
+        if (a.coverPath != null && Prefs.thumbsEnabled(h.cover.context)) {
             Glide.with(h.cover).load(a.coverPath).centerCrop().override(500)
                 .placeholder(R.drawable.ic_image).into(h.cover)
         } else {
+            Glide.with(h.cover).clear(h.cover)
             h.cover.setImageResource(R.drawable.ic_image)
         }
         h.itemView.setOnClickListener { onClick(a) }

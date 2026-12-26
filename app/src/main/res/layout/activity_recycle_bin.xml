@@ -44,6 +44,15 @@
         </LinearLayout>
 
         <TextView
+            android:id="@+id/btnRestoreAllBin"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="استرجاع الكل"
+            android:textColor="@color/accent"
+            android:textSize="14sp"
+            android:padding="8dp" />
+
+        <TextView
             android:id="@+id/btnEmptyBin"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"

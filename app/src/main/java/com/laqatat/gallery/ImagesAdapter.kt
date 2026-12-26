@@ -45,8 +45,13 @@ class ImagesAdapter(
 
     override fun onBindViewHolder(h: VH, position: Int) {
         val img = images[position]
-        Glide.with(h.image).load(img.path).centerCrop().override(400)
-            .placeholder(R.drawable.ic_image).into(h.image)
+        if (Prefs.thumbsEnabled(h.image.context)) {
+            Glide.with(h.image).load(img.path).centerCrop().override(400)
+                .placeholder(R.drawable.ic_image).into(h.image)
+        } else {
+            Glide.with(h.image).clear(h.image)
+            h.image.setImageResource(R.drawable.ic_image)
+        }
         h.overlay.visibility = if (selected.contains(position)) View.VISIBLE else View.GONE
         h.itemView.setOnClickListener { onClick(position) }
         h.itemView.setOnLongClickListener { onLongClick(position); true }

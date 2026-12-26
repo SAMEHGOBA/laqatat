@@ -26,7 +26,6 @@ class SecureActivity : BaseActivity() {
     private lateinit var recycler: RecyclerView
     private lateinit var emptyView: TextView
     private lateinit var foldersLabel: TextView
-    private lateinit var nomediaSwitch: Switch
     private lateinit var adapter: ImagesAdapter
     private lateinit var vaultRecycler: RecyclerView
     private lateinit var vaultLegacyLabel: TextView
@@ -36,6 +35,7 @@ class SecureActivity : BaseActivity() {
     private var unlocked = false
     private var wasStopped = false
     private var pinDialogShowing = false
+    private var skipRelockOnce = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -46,7 +46,6 @@ class SecureActivity : BaseActivity() {
         recycler = findViewById(R.id.secureRecycler)
         emptyView = findViewById(R.id.secureEmpty)
         foldersLabel = findViewById(R.id.secureFoldersLabel)
-        nomediaSwitch = findViewById(R.id.nomediaSwitch)
         vaultRecycler = findViewById(R.id.vaultRecycler)
         vaultLegacyLabel = findViewById(R.id.vaultLegacyLabel)
         bottomBar = findViewById(R.id.secureBottomBar)
@@ -79,22 +78,43 @@ class SecureActivity : BaseActivity() {
 
         findViewById<ImageButton>(R.id.btnSecureBack).setOnClickListener { finish() }
 
-        findViewById<Button>(R.id.btnChooseSecure).setOnClickListener {
-            FolderPickerDialog.show(
-                this, "اختار مجلدات القسم الخاص",
-                multi = true, prechecked = Prefs.secureFolders(this),
-                allowNewFolder = false
-            ) { chosen ->
-                Prefs.setSecureFolders(this, chosen)
-                if (Prefs.nomediaEnabled(this)) MediaRepo.applyNomedia(chosen, true)
-                loadSecure()
-            }
+        findViewById<Button>(R.id.btnRecovery).setOnClickListener {
+            startActivity(Intent(this, RecoveryActivity::class.java))
         }
 
-        nomediaSwitch.isChecked = Prefs.nomediaEnabled(this)
-        nomediaSwitch.setOnCheckedChangeListener { _, isChecked ->
-            Prefs.setNomediaEnabled(this, isChecked)
-            MediaRepo.applyNomedia(Prefs.secureFolders(this), isChecked)
+        findViewById<Button>(R.id.btnChooseSecure).setOnClickListener {
+            AlertDialog.Builder(this)
+                .setTitle("إضافة مجلدات للقسم الخاص")
+                .setItems(arrayOf("من ألبومات الصور", "تصفح كل التخزين")) { _, which ->
+                    if (which == 0) {
+                        FolderPickerDialog.show(
+                            this, "اختار مجلدات القسم الخاص",
+                            multi = true, prechecked = Prefs.secureFolders(this),
+                            allowNewFolder = false
+                        ) { chosen ->
+                            Prefs.setSecureFolders(this, chosen)
+                            loadSecure()
+                        }
+                    } else {
+                        skipRelockOnce = true
+                        val i = Intent(this, VaultPickerActivity::class.java)
+                        i.putExtra("mode", "pick_secure")
+                        startActivity(i)
+                    }
+                }
+                .show()
+        }
+
+        findViewById<Button>(R.id.btnManageSecure).setOnClickListener {
+            showManageSecureFolders()
+        }
+
+        findViewById<Button>(R.id.btnRestoreAllVault).setOnClickListener {
+            restoreAllVault()
+        }
+
+        findViewById<Button>(R.id.btnPurgeVault).setOnClickListener {
+            purgeVault()
         }
 
         findViewById<ImageButton>(R.id.opDelete).setOnClickListener { deleteSelected() }
@@ -122,7 +142,8 @@ class SecureActivity : BaseActivity() {
 
     override fun onStop() {
         super.onStop()
-        if (unlocked) wasStopped = true
+        if (unlocked && !skipRelockOnce) wasStopped = true
+        skipRelockOnce = false
     }
 
     private fun relock() {
@@ -211,25 +232,229 @@ class SecureActivity : BaseActivity() {
         loadSecure()
     }
 
+    /** Unprotect chosen folders: removes the protection flag and the .nomedia
+     *  marker, then re-scans so the photos show in every gallery app again.
+     *  Photos themselves are never moved or deleted - they never left their
+     *  original location in the first place. */
+    private fun showManageSecureFolders() {
+        val folders = Prefs.secureFolders(this).sorted()
+        if (folders.isEmpty()) {
+            Toast.makeText(this, "مفيش مجلدات محمية حاليًا", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val labels = folders.map { f -> File(f).name + "  •  " + f }.toTypedArray()
+        val checked = BooleanArray(folders.size)
+        val d = AlertDialog.Builder(this)
+            .setTitle("إلغاء حماية مجلدات")
+            .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
+                checked[which] = isChecked
+            }
+            .setNegativeButton("رجوع", null)
+            .setNeutralButton("تحديد الكل", null)
+            .setPositiveButton("إلغاء حماية المختارة", null)
+            .create()
+        d.show()
+        d.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+            val target = !checked.all { it }
+            for (i in folders.indices) {
+                checked[i] = target
+                d.listView.setItemChecked(i, target)
+            }
+        }
+        d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val toRemove = folders.filterIndexed { i, _ -> checked[i] }
+            d.dismiss()
+            if (toRemove.isNotEmpty()) unprotectFolders(toRemove)
+        }
+    }
+
+    private fun unprotectFolders(toRemove: List<String>) {
+        thread {
+            val current = Prefs.secureFolders(this)
+            current.removeAll(toRemove.toSet())
+            Prefs.setSecureFolders(this, current)
+            MediaRepo.removeNomedia(toRemove.toSet())
+            for (f in toRemove) MediaRepo.rescanFolder(this, f)
+            MediaRepo.invalidateCache()
+            runOnUiThread {
+                Toast.makeText(
+                    this,
+                    "اتلغت حماية ${toRemove.size} مجلد — صورك مكانتش اتنقلت من مكانها أصلًا، وهتظهر تاني في كل التطبيقات",
+                    Toast.LENGTH_LONG
+                ).show()
+                loadSecure()
+            }
+        }
+    }
+
+    /** Blobs exist but the index with their original paths is missing:
+     *  look for an index.json backup exported into Pictures/Recovered and
+     *  offer to reinstall it, which re-enables exact original-path restore. */
+    private fun offerIndexReinstall(blobs: Int) {
+        thread {
+            val backups = VaultManager.findIndexBackups()
+            runOnUiThread {
+                if (backups.isEmpty()) {
+                    AlertDialog.Builder(this)
+                        .setTitle("سجل الأماكن الأصلية مفقود")
+                        .setMessage(
+                            "موجود $blobs ملف مشفر لكن سجل أماكنهم الأصلية مش موجود، فمفيش طريقة نعرف بيها كل ملف كان فين بالظبط.\n\n" +
+                                "لو عملت استعادة من شاشة الاستعادة، الصور موجودة في Pictures/Recovered — استخدم «ترتيب المسترجع» من الإعدادات > تقرير التخزين، وهيترتبوا في فولدرات حسب النوع والشهر."
+                        )
+                        .setPositiveButton("تمام", null)
+                        .show()
+                } else {
+                    AlertDialog.Builder(this)
+                        .setTitle("اتلقى سجل الخزنة")
+                        .setMessage(
+                            "اتلقى سجل بأماكن الملفات الأصلية في:\n${backups[0].absolutePath}\n\n" +
+                                "نرجعه للتطبيق ونسترجع كل ملف لمكانه الأصلي بالظبط؟"
+                        )
+                        .setNegativeButton("إلغاء", null)
+                        .setPositiveButton("رجع السجل واسترجع") { _, _ ->
+                            thread {
+                                val ok = VaultManager.reinstallIndex(this, backups[0])
+                                runOnUiThread {
+                                    if (ok) {
+                                        Toast.makeText(
+                                            this,
+                                            "اترجع السجل — جاري تجهيز الاسترجاع",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                        loadSecure()
+                                        restoreAllVault()
+                                    } else {
+                                        Toast.makeText(
+                                            this,
+                                            "السجل ده مش مطابق للملفات الموجودة",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    }
+                                }
+                            }
+                        }
+                        .show()
+                }
+            }
+        }
+    }
+
     private fun loadSecure() {
         thread {
             val images = MediaRepo.secureImages(this)
             val folders = Prefs.secureFolders(this)
             val entries = VaultManager.list(this)
+            val vaultSize = VaultManager.totalSize(this)
+            val blobCount = VaultManager.blobCount(this)
+            val binCount = BinManager.list(this).size
+            val binSize = BinManager.totalSize(this)
             runOnUiThread {
                 adapter.images = images
                 adapter.notifyDataSetChanged()
                 recycler.visibility = if (images.isEmpty()) View.GONE else View.VISIBLE
                 emptyView.visibility = if (images.isEmpty()) View.VISIBLE else View.GONE
                 foldersLabel.text = "المجلدات المختارة: ${folders.size}"
+                val storageInfo = findViewById<TextView>(R.id.secureStorageInfo)
+                storageInfo.text = "اللي جوه تخزين التطبيق نفسه: خزنة مشفرة ${entries.size} ملف (${MediaRepo.formatSize(vaultSize)}) • سلة المحذوفات $binCount ملف (${MediaRepo.formatSize(binSize)}). صور المجلدات المحمية مش هنا — هي في مكانها الأصلي على التخزين."
+                storageInfo.visibility = View.VISIBLE
                 vaultAdapter.entries = entries
                 vaultAdapter.notifyDataSetChanged()
                 val hasLegacy = entries.isNotEmpty()
-                vaultLegacyLabel.visibility = if (hasLegacy) View.VISIBLE else View.GONE
+                val hasOrphanBlobs = !hasLegacy && blobCount > 0
+                findViewById<View>(R.id.vaultLegacyRow).visibility =
+                    if (hasLegacy || hasOrphanBlobs) View.VISIBLE else View.GONE
+                vaultLegacyLabel.text = when {
+                    hasLegacy ->
+                        "عناصر مشفرة من النسخة القديمة: ${entries.size} ملف (${MediaRepo.formatSize(vaultSize)}) — دوس مطولًا على أي عنصر لاسترجاعه لوحده، أو «استرجاع الكل»."
+                    else ->
+                        "فيه $blobCount ملف مشفر من النسخة القديمة لكن سجل أماكنهم مفقود — دوس «استرجاع الكل» وندور على السجل."
+                }
                 vaultRecycler.visibility = if (hasLegacy) View.VISIBLE else View.GONE
                 updateBottomBar()
             }
         }
+    }
+
+    /** Explicit, separate manual action: deletes the encrypted copies only
+     *  after the user confirms. The restore flow never calls this. */
+    private fun purgeVault() {
+        val blobs = VaultManager.blobCount(this)
+        if (blobs == 0) {
+            Toast.makeText(this, "مفيش نسخ مشفرة", Toast.LENGTH_SHORT).show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("مسح النسخ المشفرة نهائيًا")
+            .setMessage(
+                "ده هيمسح $blobs ملف مشفر من تخزين التطبيق نهائيًا، ومش هتقدر ترجعهم بعدها.\n\n" +
+                    "متعمل الخطوة دي إلا بعد ما تتأكد إن كل صورك رجعت وسليمة في أماكنها أو في Pictures/Recovered."
+            )
+            .setNegativeButton("إلغاء", null)
+            .setPositiveButton("امسح نهائيًا") { _, _ ->
+                thread {
+                    val n = VaultManager.purgeAll(this)
+                    runOnUiThread {
+                        Toast.makeText(this, "اتمسحت $n نسخة مشفرة نهائيًا", Toast.LENGTH_LONG).show()
+                        loadSecure()
+                    }
+                }
+            }
+            .show()
+    }
+
+    private fun restoreAllVault() {
+        val entries = VaultManager.list(this)
+        if (entries.isEmpty()) {
+            val blobs = VaultManager.blobCount(this)
+            if (blobs > 0) offerIndexReinstall(blobs)
+            else Toast.makeText(this, "مفيش عناصر في الخزنة", Toast.LENGTH_SHORT).show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("استرجاع كل عناصر الخزنة")
+            .setMessage(
+                "هيتم فك تشفير ${entries.size} ملف ونسخهم لأماكنهم الأصلية (${MediaRepo.formatSize(VaultManager.totalSize(this))}).\n\n" +
+                    "ضمانات الأمان: النسخ المشفرة مبتتمسحش أبدًا من العملية دي، ومفيش ملف موجود هيتحط فوقه — لو نفس الملف موجود بنفس المحتوى بيتخطى، ولو الاسم موجود بمحتوى مختلف بيترجع برقم جنب الاسم. كل نسخة بتتأكد بالهاش وبفتحها قبل ما تتحسب. المسح النهائي للنسخ المشفرة قرار منفصل بتاخده بنفسك بعد ما تتأكد."
+            )
+            .setNegativeButton("إلغاء", null)
+            .setPositiveButton("استرجاع الكل") { _, _ ->
+                val pd = android.app.ProgressDialog(this)
+                pd.setTitle("جاري الاسترجاع... متقفلش التطبيق")
+                pd.setProgressStyle(android.app.ProgressDialog.STYLE_HORIZONTAL)
+                pd.max = entries.size
+                pd.setCancelable(false)
+                pd.setCanceledOnTouchOutside(false)
+                pd.show()
+                thread {
+                    var restored = 0
+                    var already = 0
+                    var failed = 0
+                    entries.forEachIndexed { i, e ->
+                        runOnUiThread { pd.progress = i + 1; pd.setMessage(e.name) }
+                        when (VaultManager.restore(this, e)) {
+                            VaultManager.RestoreResult.RESTORED -> restored++
+                            VaultManager.RestoreResult.ALREADY_THERE -> already++
+                            VaultManager.RestoreResult.FAILED -> failed++
+                        }
+                    }
+                    val f = failed
+                    runOnUiThread {
+                        pd.dismiss()
+                        AlertDialog.Builder(this)
+                            .setTitle("خلص الاسترجاع")
+                            .setMessage(
+                                "اتنسخ $restored ملف لمكانه الأصلي" +
+                                    (if (already > 0) "، و$already كانوا موجودين أصلًا بنفس المحتوى" else "") +
+                                    (if (f > 0) "، وفشل $f (النسخ المشفرة بتاعتهم سليمة وموجودة)" else "") +
+                                    ".\n\nالنسخ المشفرة (${MediaRepo.formatSize(VaultManager.totalSize(this))}) لسه محفوظة وسليمة — بعد ما تتأكد إن كل حاجة رجعت، تقدر تمسحها بنفسك من زرار «مسح النسخ المشفرة»."
+                            )
+                            .setPositiveButton("تمام", null)
+                            .show()
+                        loadSecure()
+                    }
+                }
+            }
+            .show()
     }
 
     private fun toggleSelection(pos: Int) {
@@ -259,9 +484,8 @@ class SecureActivity : BaseActivity() {
     private fun moveOrCopySelected(move: Boolean) {
         val items = adapter.selectedItems()
         val title = if (move) "نقل إلى" else "نسخ إلى"
-        FolderPickerDialog.show(this, title, multi = false, prechecked = emptySet(),
-            allowNewFolder = true) { chosen ->
-            val dest = chosen.firstOrNull() ?: return@show
+        showDest(title) { chosen ->
+            val dest = chosen.firstOrNull() ?: return@showDest
             thread {
                 val n = MediaRepo.copyOrMove(this, items, File(dest), move)
                 runOnUiThread {
@@ -337,6 +561,56 @@ class SecureActivity : BaseActivity() {
         }
     }
 
+    /** Deleting a vault entry destroys the encrypted copy. When the original is not on the
+     *  phone this is the only copy left, so the dialog says that before anything is deleted. */
+    private fun confirmVaultDelete(e: VaultEntry) {
+        if (!File(e.originalPath).exists()) {
+            // The encrypted blob is the only copy left. The app does not delete a photo that
+            // exists nowhere else: it refuses, says why, and offers to restore it first.
+            AlertDialog.Builder(this)
+                .setTitle("مش هينفع أمسحه")
+                .setMessage(
+                    "«${e.name}» مش موجود في مكانه الأصلي على الموبايل، فالنسخة المشفرة دي هي النسخة " +
+                        "الوحيدة اللي فاضلة. التطبيق مش هيمسحها وهو مش قادر يتأكد إن فيه نسخة تانية.\n\n" +
+                        "لو عايز تسيبها، مفيش حاجة هتحصل. ولو عايز تستغنى عنها، استرجعها الأول لمكانها " +
+                        "وبعدها امسحها من مكانها."
+                )
+                .setNegativeButton("سيبها", null)
+                .setPositiveButton("استرجعها") { _, _ ->
+                    thread {
+                        val r = VaultManager.restore(this, e)
+                        runOnUiThread {
+                            Toast.makeText(
+                                this,
+                                when (r) {
+                                    VaultManager.RestoreResult.RESTORED -> "اترجعت لمكانها الأصلي — دلوقتي تقدر تمسحها من مكانها لو عايز"
+                                    VaultManager.RestoreResult.ALREADY_THERE -> "موجودة أصلًا في مكانها بنفس المحتوى"
+                                    VaultManager.RestoreResult.FAILED -> "مش قادر أرجعه — النسخة المشفرة سليمة وموجودة"
+                                },
+                                Toast.LENGTH_LONG
+                            ).show()
+                            loadSecure()
+                        }
+                    }
+                }
+                .show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("مسح نهائي من الخزنة")
+            .setMessage(
+                "هيتمسح «${e.name}» من الخزنة نهائيًا ومش هيرجع.\n\n" +
+                    "النسخة الأصلية موجودة على الموبايل هنا:\n${e.originalPath}"
+            )
+            .setNegativeButton("إلغاء", null)
+            .setPositiveButton("امسح") { _, _ ->
+                VaultManager.delete(this, e)
+                Toast.makeText(this, "اتمسح نهائيًا", Toast.LENGTH_SHORT).show()
+                loadSecure()
+            }
+            .show()
+    }
+
     private fun showVaultOptions(e: VaultEntry) {
         val options = arrayOf("استرجاع لمكانه الأصلي", "مسح نهائي")
         AlertDialog.Builder(this)
@@ -344,21 +618,24 @@ class SecureActivity : BaseActivity() {
             .setItems(options) { _, which ->
                 when (which) {
                     0 -> thread {
-                        val ok = VaultManager.restore(this, e)
+                        val r = VaultManager.restore(this, e)
                         runOnUiThread {
                             Toast.makeText(
                                 this,
-                                if (ok) "اترجع لمكانه الأصلي" else "مش قادر أرجعه",
+                                when (r) {
+                                    VaultManager.RestoreResult.RESTORED ->
+                                        "اتنسخ لمكانه الأصلي (النسخة المشفرة لسه محفوظة)"
+                                    VaultManager.RestoreResult.ALREADY_THERE ->
+                                        "موجود أصلًا في مكانه بنفس المحتوى"
+                                    VaultManager.RestoreResult.FAILED ->
+                                        "مش قادر أرجعه — النسخة المشفرة سليمة وموجودة"
+                                },
                                 Toast.LENGTH_SHORT
                             ).show()
                             loadSecure()
                         }
                     }
-                    1 -> {
-                        VaultManager.delete(this, e)
-                        Toast.makeText(this, "اتمسح نهائيًا", Toast.LENGTH_SHORT).show()
-                        loadSecure()
-                    }
+                    1 -> confirmVaultDelete(e)
                 }
             }
             .show()
