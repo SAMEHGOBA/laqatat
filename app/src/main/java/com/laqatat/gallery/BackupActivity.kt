@@ -8,28 +8,36 @@ import android.widget.Button
 import android.widget.ImageButton
 import android.widget.TextView
 import android.widget.Toast
+import exportkit.ApkInBundle
+import exportkit.BundleZip
+import exportkit.Counts
+import exportkit.SettingsBundle
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.concurrent.thread
 
 /**
- * Settings backup screen.
+ * Export and import.
  *
- * Export: builds the allow-listed settings document and hands it to the system file picker,
- * where Google Drive is a destination - the file lands in Sam's own Drive, chosen by him.
- * Import: picks that file back out of Drive, applies the keys it knows and reports the ones
- * it refused.
+ * Two things can be exported:
+ *  - the full bundle: one ZIP holding the app's own APK plus settings.json, built by the export
+ *    kit (exportkit package). The kit's allow-list decides what travels, and it is the same list
+ *    on the way back in.
+ *  - settings only, as a plain JSON file, the older shape, still readable.
  *
- * No Drive API client and no OAuth client id live in this app: the transfer goes through
- * Android's own document picker with Drive as the provider.
+ * The destination is always picked by the user through Android's document picker, so the file
+ * can go straight into their own Google Drive.
  */
 class BackupActivity : BaseActivity() {
 
     private companion object {
         const val REQ_EXPORT = 4101
         const val REQ_IMPORT = 4102
+        const val REQ_EXPORT_FULL = 4103
         const val MIME_JSON = "application/json"
+        const val MIME_ZIP = "application/zip"
     }
 
     private lateinit var status: TextView
@@ -41,12 +49,35 @@ class BackupActivity : BaseActivity() {
         status = findViewById(R.id.backupStatus)
         findViewById<ImageButton>(R.id.btnBack).setOnClickListener { finish() }
 
+        findViewById<Button>(R.id.btnExportFull).setOnClickListener { startFullExport() }
         findViewById<Button>(R.id.btnExport).setOnClickListener { startExport() }
         findViewById<Button>(R.id.btnImport).setOnClickListener { startImport() }
         findViewById<Button>(R.id.btnOpenDrive).setOnClickListener { openDrive() }
 
-        status.text = "النسخة الاحتياطية بتشمل إعدادات التطبيق بس: شكل شريط العرض، مدة العرض التلقائي، " +
-            "الصور المصغرة، تذكّر السطوع، ومدة تفريغ السلة. مش بتشمل الرقم السري ولا مجلداتك المحمية."
+        status.text = "النسخة الكاملة: ملف ZIP واحد فيه التطبيق نفسه وملف الإعدادات. " +
+            "اللي بيتصدّر من الإعدادات بس اللي في القائمة المسموح بيها: شكل شريط العرض، مدة العرض " +
+            "التلقائي، الصور المصغرة، تذكّر السطوع، ومدة تفريغ السلة.\n\n" +
+            "الرقم السري، وقوائم المجلدات المحمية والمخفية، ومسارات أي ملف: مش بتتصدّر أبدًا، " +
+            "ومش بتتقبل لو لقيتها في ملف قديم.\n\n" +
+            "التطبيق ده مش بيعمل بيانات مستخدم غير الإعدادات، فمفيش ملف بيانات تاني جوه الـZIP."
+    }
+
+    private fun startFullExport() {
+        val name = "laqatat-full-" + SimpleDateFormat("yyyyMMdd", Locale.US).format(Date()) + ".zip"
+        val i = Intent(Intent.ACTION_CREATE_DOCUMENT)
+        i.addCategory(Intent.CATEGORY_OPENABLE)
+        i.type = MIME_ZIP
+        i.putExtra(Intent.EXTRA_TITLE, name)
+        try {
+            i.putExtra("android.provider.extra.INITIAL_URI", driveRoot())
+        } catch (e: Exception) {
+            // older devices: the picker opens at its default place
+        }
+        try {
+            startActivityForResult(i, REQ_EXPORT_FULL)
+        } catch (e: Exception) {
+            Toast.makeText(this, "مفيش تطبيق يقدر يحفظ الملف", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun startExport() {
@@ -56,11 +87,10 @@ class BackupActivity : BaseActivity() {
         i.addCategory(Intent.CATEGORY_OPENABLE)
         i.type = MIME_JSON
         i.putExtra(Intent.EXTRA_TITLE, name)
-        // Point the picker at Drive first where the device supports it.
         try {
             i.putExtra("android.provider.extra.INITIAL_URI", driveRoot())
         } catch (e: Exception) {
-            // older devices: the picker opens at its default place
+            // older devices
         }
         try {
             startActivityForResult(i, REQ_EXPORT)
@@ -73,7 +103,10 @@ class BackupActivity : BaseActivity() {
         val i = Intent(Intent.ACTION_OPEN_DOCUMENT)
         i.addCategory(Intent.CATEGORY_OPENABLE)
         i.type = "*/*"
-        i.putExtra(Intent.EXTRA_MIME_TYPES, arrayOf(MIME_JSON, "text/plain", "application/octet-stream"))
+        i.putExtra(
+            Intent.EXTRA_MIME_TYPES,
+            arrayOf(MIME_ZIP, MIME_JSON, "text/plain", "application/octet-stream")
+        )
         try {
             startActivityForResult(i, REQ_IMPORT)
         } catch (e: Exception) {
@@ -81,7 +114,6 @@ class BackupActivity : BaseActivity() {
         }
     }
 
-    /** Opens Google Drive itself, so the user can look at the file he just saved. */
     private fun openDrive() {
         val driveApp = packageManager.getLaunchIntentForPackage("com.google.android.apps.docs")
         try {
@@ -101,17 +133,49 @@ class BackupActivity : BaseActivity() {
         val uri = data?.data ?: return
         when (requestCode) {
             REQ_EXPORT -> doExport(uri)
+            REQ_EXPORT_FULL -> doFullExport(uri)
             REQ_IMPORT -> doImport(uri)
+        }
+    }
+
+    /** The full bundle: the app's own APK plus the allow-listed settings, through the kit. */
+    private fun doFullExport(uri: Uri) {
+        thread {
+            val counts = Counts()
+            var message: String
+            try {
+                val settings = LaqatatExport.settingsJson(this, counts)
+                val entries = LinkedHashMap<String, ByteArray>()
+                val apkBytes = ApkInBundle.add(this, entries)
+                val versionName = try {
+                    packageManager.getPackageInfo(packageName, 0).versionName ?: ""
+                } catch (e: Exception) {
+                    ""
+                }
+                val readme = BundleZip.readme("لقطات", versionName, null)
+                val tmp = File(cacheDir, "laqatat-full.zip")
+                BundleZip.write(tmp, readme, settings, entries)
+                contentResolver.openOutputStream(uri)?.use { out ->
+                    tmp.inputStream().use { it.copyTo(out) }
+                }
+                tmp.delete()
+                message = "اتحفظت النسخة الكاملة.\n\n" +
+                    "جواها: التطبيق نفسه (${MediaRepo.formatSize(apkBytes)})، وملف إعدادات فيه " +
+                    "${counts.applied} إعداد.\n" +
+                    "اترفض ${counts.refused()} حقل: محجوب ${counts.refusedBlocked}، " +
+                    "مش معروف ${counts.refusedUnknown}، قيمته مسار أو شكلها سر ${counts.refusedValue}.\n\n" +
+                    "الملف مش مشفّر — احفظه في مكان آمن."
+            } catch (e: Exception) {
+                message = "مش قادر أعمل النسخة: ${e.message ?: e.javaClass.simpleName}"
+            }
+            runOnUiThread { status.text = message }
         }
     }
 
     private fun doExport(uri: Uri) {
         thread {
-            val text = SettingsBackup.buildExport(
-                Prefs.exportableValues(this),
-                System.currentTimeMillis(),
-                Updater.installedVersionCode(this)
-            )
+            val counts = Counts()
+            val text = LaqatatExport.settingsJson(this, counts)
             val ok = try {
                 contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray(Charsets.UTF_8)) }
                 true
@@ -119,43 +183,58 @@ class BackupActivity : BaseActivity() {
                 false
             }
             runOnUiThread {
-                if (ok) {
-                    status.text = "اتحفظت النسخة الاحتياطية في المكان اللي اخترته.\n\n" +
-                        "الملف فيه الإعدادات المذكورة فوق بس — مفيش أي حاجة تانية جواه."
-                    Toast.makeText(this, "اتحفظت", Toast.LENGTH_SHORT).show()
+                status.text = if (ok) {
+                    "اتحفظت الإعدادات: ${counts.applied} إعداد، واترفض ${counts.refused()} حقل.\n\n" +
+                        "الملف فيه اللي في القائمة المسموح بيها بس — مفيش أي حاجة تانية جواه."
                 } else {
-                    Toast.makeText(this, "مش قادر أكتب الملف", Toast.LENGTH_SHORT).show()
+                    "مش قادر أكتب الملف"
                 }
             }
         }
     }
 
+    /** Accepts a full bundle (.zip), a kit settings file, or the older settings JSON. */
     private fun doImport(uri: Uri) {
         thread {
-            val text = try {
-                contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
+            val bytes = try {
+                contentResolver.openInputStream(uri)?.use { it.readBytes() }
             } catch (e: Exception) {
                 null
             }
-            val parsed = if (text == null) null else SettingsBackup.parseImport(text)
-            if (parsed == null) {
-                runOnUiThread {
-                    status.text = "الملف ده مش نسخة إعدادات من لقطات، فمفيش حاجة اتغيرت."
-                }
+            if (bytes == null || bytes.isEmpty()) {
+                runOnUiThread { status.text = "مش قادر أقرا الملف." }
                 return@thread
             }
-            Prefs.applyImported(this, parsed.settings)
+            val isZip = bytes.size > 2 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte()
+            val json = if (isZip) {
+                try {
+                    val tmp = File(cacheDir, "laqatat-import.zip")
+                    tmp.writeBytes(bytes)
+                    val entries = BundleZip.read(tmp)
+                    tmp.delete()
+                    entries["settings.json"]?.toString(Charsets.UTF_8)
+                } catch (e: Exception) {
+                    null
+                }
+            } else {
+                bytes.toString(Charsets.UTF_8)
+            }
+            if (json == null) {
+                runOnUiThread { status.text = "الملف ده مش نسخة من لقطات، فمفيش حاجة اتغيرت." }
+                return@thread
+            }
+            val applied = LinkedHashMap<String, Any>()
+            val counts = try {
+                SettingsBundle.read(json, LaqatatExport.APP_ID, applied, LaqatatExport.policy())
+            } catch (e: Exception) {
+                runOnUiThread { status.text = "الملف ده مش نسخة من لقطات، فمفيش حاجة اتغيرت." }
+                return@thread
+            }
+            Prefs.applyImported(this, applied)
             runOnUiThread {
-                val lines = StringBuilder()
-                lines.append("اتظبط ${parsed.settings.size} إعداد من الملف.\n")
-                if (parsed.unknown.isNotEmpty()) {
-                    lines.append("\nاترفض ${parsed.unknown.size} مفتاح مش معروف للتطبيق:\n")
-                    lines.append(parsed.unknown.joinToString("\n"))
-                }
-                if (parsed.rejected > 0) {
-                    lines.append("\nواترفض ${parsed.rejected} مفتاح بنوع بيانات مش مفهوم.")
-                }
-                status.text = lines.toString()
+                status.text = "اتظبط ${counts.applied} إعداد من الملف.\n" +
+                    "اتجاهل ${counts.refused()} حقل: محجوب ${counts.refusedBlocked}، " +
+                    "مش معروف ${counts.refusedUnknown}، قيمته مسار أو شكلها سر ${counts.refusedValue}."
             }
         }
     }

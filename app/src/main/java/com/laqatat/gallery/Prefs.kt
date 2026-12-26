@@ -115,7 +115,7 @@ object Prefs {
     )
 
     /** Applies imported settings. Only keys this app knows are written; callers are expected
-     *  to have filtered through SettingsBackup.parseImport first. */
+     *  to have been filtered by the export kit's policy first. */
     fun applyImported(c: Context, values: Map<String, Any>) {
         for ((k, v) in values) {
             when (k) {

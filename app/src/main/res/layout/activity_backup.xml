@@ -42,6 +42,14 @@
         android:lineSpacingMultiplier="1.35" />
 
     <Button
+        android:id="@+id/btnExportFull"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="16dp"
+        android:layout_marginTop="16dp"
+        android:text="تصدير نسخة كاملة (التطبيق + الإعدادات)" />
+
+    <Button
         android:id="@+id/btnExport"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"

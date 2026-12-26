@@ -1,7 +1,7 @@
 # Laqatat (لقطات) - source
 
 Android gallery app. Package `com.laqatat.gallery`.
-This tree is versionName 1.18 / versionCode 20.
+This tree is versionName 1.19 / versionCode 21.
 
 ## Build
 JDK 17, Android SDK platform 34 and build-tools 34.0.0, Gradle 8.7.
@@ -14,8 +14,8 @@ JDK 17, Android SDK platform 34 and build-tools 34.0.0, Gradle 8.7.
    `apksigner verify --print-certs`.
 3. `gradle assembleRelease`.
 
-Unit tests: `gradle testReleaseUnitTest` (32 tests covering the updater's parsing and decision
-rules and the settings-backup allow-list and import rules).
+Unit tests: `gradle testReleaseUnitTest` (30 tests: the updater's parsing and decision rules, and
+the export policy's allow-list, blocked-key and value filters).
 
 ## State
 Compiles clean. Never launched on a physical phone.
@@ -29,3 +29,6 @@ Compiles clean. Never launched on a physical phone.
   writes .nomedia at all
 - 1.18 settings backup through the system document picker: export is an allow-list of five named
   keys, import refuses unknown keys and counts them
+- 1.19 the export kit (package `exportkit`) dropped in as the single implementation of the
+  allow-list rules: the full bundle ZIP carries the app's own APK plus settings.json, import reads
+  the same ZIP back and refuses blocked and unknown keys with counts
